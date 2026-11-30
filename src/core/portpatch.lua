@@ -73,6 +73,24 @@ function M.apply(text, ports_dir, slug)
     patched = patched:gsub('\nif %[%s*%-f "%$GAMEDIR/libs%.aarch64/libmali%-bifrost%-g31%-rxp0%-gbm%.so" %]; then',
       '\nif [ -f "/usr/lib/libmali.so" ]; then\n  MALI_BLOB="/usr/lib/libmali.so"\nelif [ -f "$GAMEDIR/libs.aarch64/libmali-bifrost-g31-rxp0-gbm.so" ]; then')
   end
+  if slug == "need-for-speed-underground" and not patched:find("# PORTHUB_GPTK_FINISH", 1, true) then
+    -- O gptokeyb fica aberto ao sair (no ArkOS o systemctl limpa); no Knulli
+    -- ele prende a saida do launcher e o ES acha que o jogo segue aberto.
+    patched = patched:gsub("\nEXIT_CODE=%$%?\n", "\nEXIT_CODE=$?\n# PORTHUB_GPTK_FINISH\n"
+      .. "command -v pm_gptokeyb_finish >/dev/null 2>&1 && pm_gptokeyb_finish\n", 1)
+  end
+  -- Geral: launchers do ArkOS forcam kmsdrm, que o H700 nao tem (sem /dev/dri);
+  -- o SDL do Knulli usa o driver "mali" padrao. Continua valendo onde ha DRM.
+  patched = patched:gsub("(\n[ \t]*)export SDL_VIDEODRIVER=([\"']?)kmsdrm%2([ \t\r]*\n)",
+    "%1if [ -e /dev/dri ]; then export SDL_VIDEODRIVER=kmsdrm; fi%3")
+  -- Geral: o Knulli roda como root e nao tem sudo; launchers do ArkOS chamam
+  -- "sudo cmd" e "$ESUDO VAR=x cmd". env cobre os dois casos.
+  if not patched:find("# PORTHUB_NOSUDO", 1, true)
+      and (patched:find("%f[%w_]sudo[ \t]") or patched:find("ESUDO:%-sudo")) then
+    local shim = "# PORTHUB_NOSUDO: Knulli roda como root e nao tem sudo\n"
+      .. "command -v sudo >/dev/null 2>&1 || sudo() { env \"$@\"; }\n"
+    patched = patched:gsub("^(#![^\n]*\n)", function(first) return first .. shim end, 1)
+  end
   return patched
 end
 

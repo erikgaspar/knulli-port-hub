@@ -163,6 +163,37 @@ local cf=assert(io.open(cfgdir..'/paperboat.cfg.json','rb'));local ctext=cf:read
 assert(ctext=='{"gOpenMenu": 0,\n "Menu": 0,\n "Other": 1}', ctext)
 assert(patch.overlay('paper-mario').size==1018454)
 print('PASS launcher Paper Mario')
+
+-- Geral (ex.: Need for Speed Underground): sem sudo no Knulli e sem kmsdrm no H700.
+local nfs=[[#!/bin/bash
+ESUDO="${ESUDO:-sudo}"
+if true; then
+  $ESUDO PORTHUB_T1=ok sh -c 'printf "%s\n" "$PORTHUB_T1"' > "$OUT"
+  sudo tee -a "$OUT" > /dev/null <<< "tee-ok"
+fi
+export SDL_VIDEODRIVER=kmsdrm
+echo "driver=${SDL_VIDEODRIVER:-padrao}" >> "$OUT"
+]]
+local fixed_nfs=patch.apply(nfs,'/userdata/roms/ports','need-for-speed-underground')
+assert(fixed_nfs:find('#!/bin/bash\n# PORTHUB_NOSUDO',1,true)==1)
+assert(fixed_nfs:find('\nif [ -e /dev/dri ]; then export SDL_VIDEODRIVER=kmsdrm; fi\n',1,true))
+assert(patch.apply(fixed_nfs,'/userdata/roms/ports','need-for-speed-underground')==fixed_nfs)
+write(base..'/nfs.sh',fixed_nfs)
+local out=base..'/nfs.out'
+-- PATH sem sudo simula o Knulli
+assert(run('mkdir -p '..base..'/nosudo && for c in bash sh env tee printf cat; do ln -sf "$(command -v $c)" '..base..'/nosudo/$c; done'))
+assert(run('OUT='..out..' PATH='..base..'/nosudo bash '..base..'/nfs.sh'))
+local nf=assert(io.open(out,'rb'));local ntext=nf:read('*a');nf:close()
+local want_driver=exists('/dev/dri') and 'kmsdrm' or 'padrao'
+assert(ntext=='ok\ntee-ok\ndriver='..want_driver..'\n', ntext)
+local nfs_exit='#!/bin/bash\n./nfsu1.aarch64 > log.txt 2>&1\nEXIT_CODE=$?\nexit $EXIT_CODE\n'
+local fixed_exit=patch.apply(nfs_exit,'/userdata/roms/ports','need-for-speed-underground')
+assert(fixed_exit:find('EXIT_CODE=$?\n# PORTHUB_GPTK_FINISH\ncommand -v pm_gptokeyb_finish',1,true))
+assert(patch.apply(fixed_exit,'/userdata/roms/ports','need-for-speed-underground')==fixed_exit)
+assert(not patch.apply(nfs_exit,'/userdata/roms/ports','x'):find('GPTK_FINISH',1,true))
+-- Sem "sudo" no launcher nada e inserido.
+assert(not patch.apply('#!/bin/bash\necho oi\n','/userdata/roms/ports','x'):find('PORTHUB_NOSUDO',1,true))
+print('PASS launcher sem sudo e sem kmsdrm')
 assert(patch.version_at_least('0.5.9.16','0.5.9'))
 assert(patch.version_at_least('0.5.10','0.5.9'))
 assert(not patch.version_at_least('0.5.8.15','0.5.9'))
