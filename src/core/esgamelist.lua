@@ -243,8 +243,9 @@ local function write_entry(p, script, rel_img)
   return { mode = mode, script = script, image = rel_img }
 end
 
---- Knulli/Batocera: o EmulationStation lista tambem os .sh que ficam DENTRO
---- das pastas dos ports (scripts internos). Acrescenta uma entrada oculta
+--- Knulli/Batocera: o EmulationStation lista tambem os .sh e .squashfs que
+--- ficam DENTRO das pastas dos ports (scripts internos e runtimes, ex.:
+--- cassettebeasts/frt_3.5.2_cb.squashfs). Acrescenta uma entrada oculta
 --- (<hidden>true</hidden>) para cada um que ainda nao esta no gamelist.xml.
 function E.hide_inner_scripts(entries)
   if not C.KNULLI then return 0 end
@@ -252,7 +253,7 @@ function E.hide_inner_scripts(entries)
   local found = {}
   for _, n in ipairs(entries or {}) do
     if not n:lower():match("%.sh$") and U.is_dir(dir .. "/" .. n) then
-      local out = U.capture("cd " .. U.shq(dir) .. " && find " .. U.shq(n) .. " -mindepth 1 -maxdepth 4 -type f -iname '*.sh' 2>/dev/null | head -n 200") or ""
+      local out = U.capture("cd " .. U.shq(dir) .. " && find " .. U.shq(n) .. " -mindepth 1 -maxdepth 4 -type f \\( -iname '*.sh' -o -iname '*.squashfs' \\) 2>/dev/null | head -n 200") or ""
       for line in out:gmatch("[^\r\n]+") do found[#found + 1] = line end
     end
   end
