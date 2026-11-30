@@ -73,11 +73,36 @@ function M.apply(text, ports_dir, slug)
     patched = patched:gsub('\nif %[%s*%-f "%$GAMEDIR/libs%.aarch64/libmali%-bifrost%-g31%-rxp0%-gbm%.so" %]; then',
       '\nif [ -f "/usr/lib/libmali.so" ]; then\n  MALI_BLOB="/usr/lib/libmali.so"\nelif [ -f "$GAMEDIR/libs.aarch64/libmali-bifrost-g31-rxp0-gbm.so" ]; then')
   end
+  if slug == "undertale" and not patched:find("# PORTHUB_UNDERTALE_BIND", 1, true) then
+    -- Cartao exFAT nao aceita symlink; o rm -rf original apagaria os saves
+    -- se a pasta ainda estivesse montada. Usa mount --bind e desmonta ao sair.
+    patched = patched:gsub("\n[ \t]*%$ESUDO rm %-rf ~/%.config/UNDERTALE[ \t\r]*\n[ \t]*%$ESUDO ln %-s [^\n]*UNDERTALE ~/%.config/?[ \t\r]*\n",
+      "\n# PORTHUB_UNDERTALE_BIND\nCONFDIR=\"$HOME/.config/UNDERTALE\"\n"
+      .. "mkdir -p \"$GAMEDIR/conf/UNDERTALE\" \"$HOME/.config\"\n"
+      .. "grep -qs \" $CONFDIR \" /proc/mounts && umount \"$CONFDIR\"\n"
+      .. "if [ -L \"$CONFDIR\" ]; then rm -f \"$CONFDIR\"; fi\n"
+      .. "mkdir -p \"$CONFDIR\" && mount --bind \"$GAMEDIR/conf/UNDERTALE\" \"$CONFDIR\"\n", 1)
+    patched = patched:gsub("\n(%$ESUDO kill %-9 %$%(pidof gptokeyb%))",
+      "\ngrep -qs \" $CONFDIR \" /proc/mounts && umount \"$CONFDIR\"\n%1", 1)
+    -- gl4es: LIBGL_FB=4 usa GBM/DRM, que o H700 nao tem; sem ele usa o EGL do SDL
+    patched = patched:gsub("\nexport LIBGL_FB=4[ \t\r]*\n", "\nif [ -e /dev/dri ]; then export LIBGL_FB=4; fi\n", 1)
+  end
   if slug == "need-for-speed-underground" and not patched:find("# PORTHUB_GPTK_FINISH", 1, true) then
     -- O gptokeyb fica aberto ao sair (no ArkOS o systemctl limpa); no Knulli
     -- ele prende a saida do launcher e o ES acha que o jogo segue aberto.
     patched = patched:gsub("\nEXIT_CODE=%$%?\n", "\nEXIT_CODE=$?\n# PORTHUB_GPTK_FINISH\n"
       .. "command -v pm_gptokeyb_finish >/dev/null 2>&1 && pm_gptokeyb_finish\n", 1)
+  end
+  -- Geral: launchers antigos nao procuram o PortMaster em ~/.local/share, que
+  -- e onde ele fica no Knulli; sem control.txt o $directory fica vazio.
+  if not patched:find(".local/share/PortMaster", 1, true) and not patched:find("XDG_DATA_HOME", 1, true) then
+    local pm = ports_dir:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0") .. "/PortMaster"
+    patched = patched:gsub("\n([ \t]*)else([ \t\r]*\n)([ \t]*)controlfolder=\"" .. pm .. "\"",
+      function(i1, nl, i2)
+        return "\n" .. i1 .. "elif [ -d \"${XDG_DATA_HOME:-$HOME/.local/share}/PortMaster/\" ]; then" .. nl
+          .. i2 .. "controlfolder=\"${XDG_DATA_HOME:-$HOME/.local/share}/PortMaster\"" .. nl
+          .. i1 .. "else" .. nl .. i2 .. "controlfolder=\"" .. ports_dir .. "/PortMaster\""
+      end, 1)
   end
   -- Geral: launchers do ArkOS forcam kmsdrm, que o H700 nao tem (sem /dev/dri);
   -- o SDL do Knulli usa o driver "mali" padrao. Continua valendo onde ha DRM.

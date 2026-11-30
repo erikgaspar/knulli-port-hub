@@ -191,6 +191,41 @@ local fixed_exit=patch.apply(nfs_exit,'/userdata/roms/ports','need-for-speed-und
 assert(fixed_exit:find('EXIT_CODE=$?\n# PORTHUB_GPTK_FINISH\ncommand -v pm_gptokeyb_finish',1,true))
 assert(patch.apply(fixed_exit,'/userdata/roms/ports','need-for-speed-underground')==fixed_exit)
 assert(not patch.apply(nfs_exit,'/userdata/roms/ports','x'):find('GPTK_FINISH',1,true))
+-- Undertale (box86): PortMaster do Knulli, saves via mount --bind, gl4es sem GBM.
+local ut=[[#!/bin/bash
+if [ -d "/opt/system/Tools/PortMaster/" ]; then
+  controlfolder="/opt/system/Tools/PortMaster"
+elif [ -d "/opt/tools/PortMaster/" ]; then
+  controlfolder="/opt/tools/PortMaster"
+else
+  controlfolder="/roms/ports/PortMaster"
+fi
+source $controlfolder/control.txt
+GAMEDIR="/$directory/ports/undertale"
+export LIBGL_FB=4
+cd $GAMEDIR
+$ESUDO rm -rf ~/.config/UNDERTALE
+$ESUDO ln -s /$GAMEDIR/conf/UNDERTALE ~/.config/
+$BINDIR/box86 $GAMEDIR/runner 2>&1 | tee $GAMEDIR/log.txt
+$ESUDO kill -9 $(pidof gptokeyb)
+]]
+local fixed_ut=patch.apply(ut,'/userdata/roms/ports','undertale')
+assert(fixed_ut:find('elif [ -d "${XDG_DATA_HOME:-$HOME/.local/share}/PortMaster/" ]; then\n  controlfolder="${XDG_DATA_HOME:-$HOME/.local/share}/PortMaster"\nelse\n  controlfolder="/userdata/roms/ports/PortMaster"\nfi',1,true))
+assert(not fixed_ut:find('rm -rf',1,true) and not fixed_ut:find('ln -s',1,true))
+assert(fixed_ut:find('mount --bind "$GAMEDIR/conf/UNDERTALE" "$CONFDIR"',1,true))
+local um=fixed_ut:find('umount "$CONFDIR"\n$ESUDO kill -9',1,true)
+assert(um and um > fixed_ut:find('box86 $GAMEDIR/runner',1,true))
+assert(fixed_ut:find('\nif [ -e /dev/dri ]; then export LIBGL_FB=4; fi\n',1,true))
+assert(patch.apply(fixed_ut,'/userdata/roms/ports','undertale')==fixed_ut)
+write('/tmp/ut-patched.sh',fixed_ut)
+assert(run('bash -n /tmp/ut-patched.sh'))
+-- Outros ports: so a busca do PortMaster muda.
+local other_ut=patch.apply(ut,'/userdata/roms/ports','x')
+assert(other_ut:find('.local/share}/PortMaster/',1,true) and other_ut:find('rm -rf',1,true))
+-- Launcher que ja procura em XDG fica igual.
+local xdg='#!/bin/bash\nif [ -d "$XDG_DATA_HOME/PortMaster/" ]; then\n  controlfolder="$XDG_DATA_HOME/PortMaster"\nelse\n  controlfolder="/roms/ports/PortMaster"\nfi\n'
+assert(not patch.apply(xdg,'/userdata/roms/ports','x'):find('.local/share',1,true))
+print('PASS launcher Undertale e PortMaster em ~/.local/share')
 -- Sem "sudo" no launcher nada e inserido.
 assert(not patch.apply('#!/bin/bash\necho oi\n','/userdata/roms/ports','x'):find('PORTHUB_NOSUDO',1,true))
 print('PASS launcher sem sudo e sem kmsdrm')
