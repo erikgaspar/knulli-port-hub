@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
+import re
 import shlex
 import shutil
 import stat
@@ -144,15 +145,86 @@ def apply_strikers_overlay(archive, stage, destination, expected_sha, backup_dir
     return 1
 
 
+PAPERBOAT_EGL_OLD = b"/usr/lib/aarch64-linux-gnu/libMali.so"
+PAPERBOAT_EGL_NEW = b"/usr/lib/libmali.so"
+
+
+def apply_paperboat_overlay(archive, stage, destination, expected_sha, backup_dir=None):
+    """Paper Mario (Paperboat): libs do Debian 13 + caminho do EGL do Knulli."""
+    if digest(archive) != expected_sha:
+        raise ValueError("SHA-256 do runtime nao confere")
+    stage = Path(stage).resolve()
+    game = stage / "paperboat"
+    binary = game / "Paperboat"
+    if not game.is_dir() or game.is_symlink() or not binary.is_file() or binary.is_symlink():
+        raise ValueError("Pasta paperboat ausente no pacote")
+    data = binary.read_bytes()
+    if len(data) < 20 or data[:6] != b"\x7fELF\x02\x01" or int.from_bytes(data[18:20], "little") != 183:
+        raise ValueError("O executavel precisa ser um ELF ARM64")
+    count = data.count(PAPERBOAT_EGL_OLD)
+    if count > 1:
+        raise ValueError("Executavel do Paperboat inesperado")
+
+    with zipfile.ZipFile(archive) as z:
+        entries, seen = [], set()
+        for item in z.infolist():
+            p = PurePosixPath(item.filename)
+            if p.is_absolute() or ".." in p.parts or "\\" in item.filename:
+                raise ValueError("Caminho inseguro no runtime")
+            if item.is_dir() and p.parts == ("paperboat",):
+                continue
+            if p.parts[:2] != ("paperboat", "libs"):
+                raise ValueError("Arquivo fora de paperboat/libs")
+            if stat.S_ISLNK(item.external_attr >> 16):
+                raise ValueError("Links nao sao permitidos no runtime")
+            target = stage.joinpath(*p.parts)
+            if not target.resolve().is_relative_to(stage) or target.is_symlink():
+                raise ValueError("Destino fora da pasta temporaria")
+            if item.filename in seen:
+                raise ValueError("Arquivo duplicado no runtime")
+            seen.add(item.filename)
+            if not item.is_dir():
+                entries.append((item, target))
+        if "paperboat/libs/libstdc++.so.6" not in seen:
+            raise ValueError("Runtime sem as bibliotecas esperadas")
+        for item, target in entries:
+            body = z.read(item)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(body)
+            target.chmod(0o644)
+
+    # O executavel forca SDL_VIDEO_EGL_DRIVER com o caminho do ArkOS/R36S.
+    # Troca so essa string (mesmo tamanho, completada com \0).
+    if count == 1:
+        pad = b"\0" * (len(PAPERBOAT_EGL_OLD) - len(PAPERBOAT_EGL_NEW))
+        binary.write_bytes(data.replace(PAPERBOAT_EGL_OLD, PAPERBOAT_EGL_NEW + pad))
+    binary.chmod(0o755)
+
+    # 640x480 nativo: no H700 rende o mesmo que 0.5 (320x240) e fica nitido.
+    cfg = game / "paperboat.cfg.json"
+    if cfg.is_file() and not (Path(destination) / "paperboat/paperboat.cfg.json").exists():
+        text = cfg.read_text(encoding="utf-8")
+        cfg.write_text(re.sub(r'("InternalResolution":\s*)0\.5\b', r"\g<1>1.0", text), encoding="utf-8", newline="\n")
+
+    (game / "porthub-runtime.json").write_text(json.dumps({
+        "version": "compat-paperboat-1", "archive_sha256": expected_sha,
+        "egl_path": {"from": PAPERBOAT_EGL_OLD.decode(), "to": PAPERBOAT_EGL_NEW.decode(), "patched": count == 1},
+        "source": "https://github.com/erikgaspar/knulli-port-hub/releases/tag/compat-paperboat-1",
+    }, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return len(entries)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("archive"); parser.add_argument("stage"); parser.add_argument("destination"); parser.add_argument("sha256")
     parser.add_argument("--firmware-libs", default="/usr/lib32")
     parser.add_argument("--backup-dir")
-    parser.add_argument("--port", default="ducktales-remastered", choices=["ducktales-remastered", "super-mario-strikers"])
+    parser.add_argument("--port", default="ducktales-remastered", choices=["ducktales-remastered", "super-mario-strikers", "paper-mario"])
     args = parser.parse_args()
     try:
-        if args.port == "super-mario-strikers":
+        if args.port == "paper-mario":
+            count = apply_paperboat_overlay(args.archive, args.stage, args.destination, args.sha256, args.backup_dir)
+        elif args.port == "super-mario-strikers":
             count = apply_strikers_overlay(args.archive, args.stage, args.destination, args.sha256, args.backup_dir)
         else:
             count = apply_overlay(args.archive, args.stage, args.destination, args.sha256, args.firmware_libs, args.backup_dir)

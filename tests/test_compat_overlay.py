@@ -134,6 +134,56 @@ class OverlayTests(unittest.TestCase):
             overlay.apply_strikers_overlay(self.archive, self.stage, self.dest, sha)
         self.assertFalse((self.stage / "strikers/strikers").exists())
 
+    def paperboat_stage(self, resolution="0.5"):
+        game = self.stage / "paperboat"
+        game.mkdir()
+        elf = bytearray(b"\x7fELF\x02\x01" + b"\0" * 14)
+        elf[18] = 183
+        binary = bytes(elf) + b"xx" + overlay.PAPERBOAT_EGL_OLD + b"\0\0\0SDL_VIDEO_EGL_DRIVER\0"
+        (game / "Paperboat").write_bytes(binary)
+        (game / "paperboat.cfg.json").write_text('{"InternalResolution": %s}' % resolution)
+        return game, binary
+
+    def paperboat_package(self, extra=None):
+        with zipfile.ZipFile(self.archive, "w") as z:
+            z.writestr("paperboat/", "")
+            z.writestr("paperboat/libs/", "")
+            z.writestr("paperboat/libs/libstdc++.so.6", b"\x7fELFlib")
+            z.writestr("paperboat/libs/LICENSES/README.txt", "debian")
+            if extra:
+                z.writestr(*extra)
+        return hashlib.sha256(self.archive.read_bytes()).hexdigest()
+
+    def test_paperboat_libs_egl_path_and_resolution(self):
+        game, binary = self.paperboat_stage()
+        sha = self.paperboat_package()
+        overlay.apply_paperboat_overlay(self.archive, self.stage, self.dest, sha)
+        patched = (game / "Paperboat").read_bytes()
+        self.assertEqual(len(patched), len(binary))
+        self.assertNotIn(overlay.PAPERBOAT_EGL_OLD, patched)
+        self.assertIn(overlay.PAPERBOAT_EGL_NEW + b"\0", patched)
+        self.assertEqual((game / "libs/libstdc++.so.6").read_bytes(), b"\x7fELFlib")
+        self.assertIn('"InternalResolution": 1.0', (game / "paperboat.cfg.json").read_text())
+        # Reaplicar nao muda nada (ja patchado).
+        overlay.apply_paperboat_overlay(self.archive, self.stage, self.dest, sha)
+        self.assertEqual((game / "Paperboat").read_bytes(), patched)
+
+    def test_paperboat_keeps_user_resolution_on_reinstall(self):
+        game, _ = self.paperboat_stage()
+        (self.dest / "paperboat").mkdir(parents=True)
+        (self.dest / "paperboat/paperboat.cfg.json").write_text('{"InternalResolution": 0.5}')
+        sha = self.paperboat_package()
+        overlay.apply_paperboat_overlay(self.archive, self.stage, self.dest, sha)
+        self.assertIn('"InternalResolution": 0.5', (game / "paperboat.cfg.json").read_text())
+
+    def test_paperboat_rejects_files_outside_libs(self):
+        game, binary = self.paperboat_stage()
+        sha = self.paperboat_package(extra=("paperboat/Paperboat", b"evil"))
+        with self.assertRaises(ValueError):
+            overlay.apply_paperboat_overlay(self.archive, self.stage, self.dest, sha)
+        self.assertEqual((game / "Paperboat").read_bytes(), binary)
+        self.assertFalse((game / "libs").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

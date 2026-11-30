@@ -127,6 +127,42 @@ assert(messages[#messages].t=='done')
 assert(not exists(sd..'/dest/strikers/Super Mario Strikers.sh'))
 assert(exists(sd..'/dest/Super Mario Strikers.sh'))
 assert(patch.overlay('ducktales-remastered').size==14502402)
+-- Paper Mario (Paperboat): launcher do pacote R36S adaptado ao Knulli.
+local paper=[[#!/bin/bash
+[ -z "$directory" ] && directory="roms"
+GAMEDIR=/$directory/ports/paperboat
+BINARY="Paperboat"
+LD_LIBRARY_PATH=/ports/paperboat/libs
+
+cd "$GAMEDIR"
+
+export SDL_VIDEODRIVER=kmsdrm
+export SDL_RENDER_DRIVER=opengles2
+export SDL_VIDEO_EGL_DRIVER=/usr/lib/aarch64-linux-gnu/libMali.so
+export SDL_VIDEO_GL_DRIVER=/usr/lib/aarch64-linux-gnu/libMali.so
+
+$ESUDO chmod +x ./$BINARY
+./$BINARY
+]]
+local fixed_paper=patch.apply(paper,'/userdata/roms/ports','paper-mario')
+assert(fixed_paper:find('export LD_LIBRARY_PATH="$GAMEDIR/libs:$LD_LIBRARY_PATH"',1,true))
+assert(not fixed_paper:find('kmsdrm',1,true))
+assert(not fixed_paper:find('aarch64-linux-gnu',1,true))
+assert(fixed_paper:find('SDL_VIDEO_EGL_DRIVER=/usr/lib/libmali.so\n',1,true))
+assert(fixed_paper:find('# PORTHUB_PAPERBOAT_MENU\n',1,true) < fixed_paper:find('$ESUDO chmod',1,true))
+assert(patch.apply(fixed_paper,'/userdata/roms/ports','paper-mario')==fixed_paper)
+assert(patch.apply(paper,'/userdata/roms/ports','other'):find('kmsdrm',1,true))
+write('/tmp/paper-patched.sh',fixed_paper)
+assert(run('bash -n /tmp/paper-patched.sh'))
+local cfgdir=base..'/papercfg'
+assert(run('mkdir -p '..cfgdir))
+write(cfgdir..'/paperboat.cfg.json','{"gOpenMenu": 1,\n "Menu": 1,\n "Other": 1}')
+local menu_line=fixed_paper:match('\n(%[ %-f paperboat%.cfg%.json %][^\n]*)')
+assert(run('cd '..cfgdir..' && '..menu_line))
+local cf=assert(io.open(cfgdir..'/paperboat.cfg.json','rb'));local ctext=cf:read('*a');cf:close()
+assert(ctext=='{"gOpenMenu": 0,\n "Menu": 0,\n "Other": 1}', ctext)
+assert(patch.overlay('paper-mario').size==1018454)
+print('PASS launcher Paper Mario')
 assert(patch.version_at_least('0.5.9.16','0.5.9'))
 assert(patch.version_at_least('0.5.10','0.5.9'))
 assert(not patch.version_at_least('0.5.8.15','0.5.9'))

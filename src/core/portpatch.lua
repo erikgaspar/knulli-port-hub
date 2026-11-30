@@ -2,6 +2,12 @@
 local M = {}
 
 function M.overlay(slug)
+  if slug == "paper-mario" then
+    -- Paperboat foi compilado para um sistema mais novo: libs do Debian 13.
+    return { name = "paperboat-knulli-libs-1.zip", label = "Paper Mario: bibliotecas", size = 1018454,
+      url = "https://github.com/erikgaspar/knulli-port-hub/releases/download/compat-paperboat-1/paperboat-knulli-libs-1.zip",
+      sha256 = "483bb07d72602866c8ebd2167db08f75bea13499b4ba40be988b03d5307b2bdc" }
+  end
   if slug == "super-mario-strikers" then
     return { name = "strikers-1.3.0.zip", label = "Mario Strikers 1.3.0", size = 16035370,
       url = "https://github.com/jbcgames/smstrikers-rk3326/releases/download/v1.3.0/strikers-arkos-v1.3.0.zip",
@@ -35,6 +41,21 @@ function M.apply(text, ports_dir, slug)
     if next_char ~= "" and not next_char:match("[/\"'%s;)]") then return prefix .. "/roms/ports" end
     return prefix .. ports_dir
   end)
+  if slug == "paper-mario" then
+    local function plain(s) return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) end
+    local function swap(old, new) patched = patched:gsub(plain(old), (new:gsub("%%", "%%%%"))) end
+    -- libs do pacote de compatibilidade ficam em paperboat/libs
+    swap("\nLD_LIBRARY_PATH=/ports/paperboat/libs\n", '\nexport LD_LIBRARY_PATH="$GAMEDIR/libs:$LD_LIBRARY_PATH"\n')
+    -- H700 nao tem kmsdrm; o SDL do Knulli usa o driver "mali" padrao
+    swap("\nexport SDL_VIDEODRIVER=kmsdrm\n", "\n")
+    swap("/usr/lib/aarch64-linux-gnu/libMali.so", "/usr/lib/libmali.so")
+    if not patched:find("# PORTHUB_PAPERBOAT_MENU", 1, true) then
+      -- o menu do ImGui (L3) fica salvo aberto e cobre o jogo na abertura seguinte
+      patched = patched:gsub("\n(%$ESUDO chmod %+x)", "\n# PORTHUB_PAPERBOAT_MENU\n"
+        .. "[ -f paperboat.cfg.json ] && sed -i 's/\"Menu\":[[:space:]]*1/\"Menu\": 0/; "
+        .. "s/\"gOpenMenu\":[[:space:]]*1/\"gOpenMenu\": 0/' paperboat.cfg.json\n\n%1", 1)
+    end
+  end
   if slug == "super-mario-strikers" then
     if not patched:find("# PORTHUB_STRIKERS_OVERCOMMIT", 1, true) then
       local block = '# PORTHUB_STRIKERS_OVERCOMMIT\n'
